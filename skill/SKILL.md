@@ -7,6 +7,12 @@ description: Publish every long answer for the user (report, plan, design review
 
 Use it whenever your answer is longer than a screen, has a table, or asks the user to decide something. The terminal gets one line with the link; the conversation happens on the page.
 
+## A title is required
+The document title is its subject. It stays on top of every tab, next to the slug, and in the browser tab, so someone with twenty documents open never has to guess the topic from the content.
+- Start the markdown with `# Title` naming the project and the subject. "Result", "Status" or "Round 3" are stage names, not document titles.
+- `publish` refuses a document without a title, and `stage` refuses a stage without `--title` or a leading heading.
+- The document title does not change with new stages. To fix one: `viberich title <slug> "new title"`. `viberich titles` lists them all.
+
 ## Publish
 
 1. Write a well-structured `.md` (in the project folder when it belongs to the project, otherwise in a scratch folder).

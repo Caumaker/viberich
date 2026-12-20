@@ -17,6 +17,8 @@ const USAGE = `viberich ${VERSION}: rich interaction UI for vibe coding with Cla
 
   viberich serve [port]                         start the server on 127.0.0.1 (default 7743 or VIBERICH_PORT)
   viberich publish <slug> <file.md> [--force]   create a document from markdown (--force recreates it, dropping history)
+  viberich title <slug> ["new title"]          show or change the document title (required: it stays on top of every tab)
+  viberich titles                               slug and title of every document
   viberich blocks <slug>                        list the blocks: id, version, start of the text
   viberich block <slug> <id>                    print the current markdown of a block
   viberich edit <slug> <id> <@file|text> [--comment <id>] [--reason "..."]          new version of a block
@@ -352,10 +354,14 @@ else if (cmd === 'publish') {
   if (!/^[A-Za-z0-9][\w-]*$/.test(a)) fail('the slug may only have letters, digits, - and _');
   if (readDoc(a) && !args.includes('--force')) fail('already exists; use edit or insert, or --force to recreate it');
   const md = fs.readFileSync(b, 'utf8'); fs.mkdirSync(docDir(a), { recursive: true });
-  const parts = split(md); const title = ((parts[0] || '').match(/^# (.*)/) || [, a])[1];
+  const parts = split(md); const title = plain(opt('title') || ((parts[0] || '').match(/^# (.*)/) || [])[1] || ''); if (title.length < 4) fail('refused: a document needs a title that names its subject. Start the file with "# Title" or pass --title "..."');
   const d = { title, source: path.resolve(b), createdAt: now(), blocks: parts.map((x) => { const blk = { id: newId('b'), versions: [] }; newVersion(blk, x, 'claude', 'first version'); return blk; }) };
   writeDoc(a, d); if (!fs.existsSync(path.join(docDir(a), 'comments.json'))) writeComments(a, []);
   console.log(`published: http://localhost:${PORT}/${a} (${d.blocks.length} blocks)`);
+} else if (cmd === 'title') {
+  const d = needDoc(a); if (!b) console.log(d.title); else { if (plain(b).length < 4) fail('title too short'); d.title = plain(b); writeDoc(a, d); console.log('title: ' + d.title); }
+} else if (cmd === 'titles') {
+  for (const x of slugs()) console.log(x.padEnd(34) + ' ' + ((readDoc(x) || {}).title || '(NO TITLE)'));
 } else if (cmd === 'blocks') {
   const d = needDoc(a); const sm = stageOf(d);
   for (const x of d.blocks) console.log(`${x.id}${x.hidden ? ' (hidden)' : ''}${sm[x.id] ? ` (stage ${sm[x.id] + 1})` : ''} v${latest(x).v}  ${latest(x).md.replace(/\s+/g, ' ').slice(0, 90)}`);
@@ -370,7 +376,7 @@ else if (cmd === 'publish') {
   // a new stage: a new tab at the top of the page; what is still open in earlier stages shows up again in it
   const d = needDoc(a); const parts = split(content(b) || ''); if (!parts.length) fail('usage: viberich stage <slug> <@file|text> [--title "..."]');
   d.stages = d.stages || [];
-  const title = plain(opt('title') || ((parts[0].match(/^#{1,3} (.*)/) || [])[1]) || 'Stage ' + (d.stages.length + 2));
+  const title = plain(opt('title') || ((parts[0].match(/^#{1,3} (.*)/) || [])[1]) || ''); if (title.length < 4) fail('refused: a stage needs a title. Pass --title "..." or start the text with "# Title"');
   const ids = parts.map((x) => { const blk = { id: newId('b'), versions: [] }; newVersion(blk, x, 'claude', 'new stage'); d.blocks.push(blk); return blk.id; });
   d.stages.push({ id: newId('s'), title, at: now(), blocks: ids }); writeDoc(a, d);
   console.log(`stage ${d.stages.length + 1} created: ${title} (${ids.length} blocks)`);
