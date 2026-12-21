@@ -53,6 +53,9 @@ It becomes a new tab, and the page opens it. Questions the user has not answered
 ## 3D scenes for mechanical or spatial work
 When the subject is a machine, a part or anything spatial, add a ```scene3d block (see the README) and `viberich model <slug> <file.glb>`. Write each step's text and each part's explanation from real sources (drawings, calculations), and say when a motion is only illustrative. A comment made on the model reaches `pending` with a `3D:` line (part, point in mm, step, camera): answer in the thread as usual, and when the scene itself must change, edit the whole block with `viberich edit`. An annotation arrives as `3D annotation` with each part (exact name, assembly, path, point), cut, measures and each pose (camera, `image:` path and bubble texts): read every image before answering. A selection anywhere carries a `where:` line.
 
+## Simulation (only when the user asks for it)
+A ```simulation block animates the model through timed phases with joints (see the README): use it when the user asks to see the thing working, never by default. Take every axis, origin and angle from the CAD model, check the first and last pose against it, and say in the text which values are real and which are illustrative. A comment made during the simulation reaches `pending` with a `simulation:` line (time, phase, joint values).
+
 ## Writing the markdown
 
 - First line `# Title`, then one sentence with the conclusion.

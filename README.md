@@ -123,6 +123,22 @@ viberich publish table3d examples/scene3d/table.md
 viberich model table3d examples/scene3d/table.glb
 ```
 
+### Simulation
+
+A ` ```simulation ` block is a scene with a timeline: the model moves through timed phases the way the real thing would work, and every moment can be commented on.
+
+- **Joints**: `revolute` (angle in degrees around an axis through a point), `slide` (mm along an axis) and `spin` (rpm). Each joint moves a group of bodies; a joint declared earlier carries the ones declared after it, so a part can fold while the whole machine travels.
+- **Phases**: each phase has a duration, a hold, the joint values it ends with, an optional camera and a `readout` of labelled values shown over the view (numbers are interpolated).
+- **Player**: play, pause, drag the timeline, change the speed, loop, free the camera. `environment` draws a ground grid and can make the camera follow a body.
+- **Comments on a moment**: *Comment on this moment*, or a click on a part, opens a normal thread. `viberich pending` prints the time, the phase and the joint values, so Claude sees the exact pose you were looking at.
+
+```bash
+viberich publish tablesim examples/scene3d/table-simulation.md
+viberich model tablesim examples/scene3d/table.glb
+```
+
+Motion is kinematic (poses you declare), not a physics solver: write in the text what is measured and what is only illustrative.
+
 ![3D annotation](docs/screenshot-3d-annotation.png)
 
 The JSON uses millimetres with Z up (CAD convention): `title`, `model`, `hide`, `parts {MARK: {label, text}}`, `notes [{point, text, step}]`, `steps [{title, text, camera {pos, target}, highlight, hide, color, move {key: [dx, dy, dz]}, vibrate {key: {axis, amp, hz}}, explode, dur, hold, isolate, section {axis, v}, measures [{from, to, label}]}]`. A step with `section`, `measures` or `isolate` shows the cut, a red dimension line with its label and only the listed parts, which is how a clearance of a few millimetres can be explained on the model. A note with `"pinned": true` stays open without hovering. A key matches a node name, or its prefix before `_`, `:` or a space. three.js loads from jsDelivr, like Chart.js and Mermaid.

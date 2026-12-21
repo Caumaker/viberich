@@ -265,6 +265,24 @@ async function step(name, fn) {
       } finally { mcp.kill(); }
     });
 
+    await step('simulation: joints follow the timeline and a comment keeps the moment', async () => {
+      cli('publish', 'tablesim', path.join(ROOT, 'examples', 'scene3d', 'table-simulation.md'));
+      cli('model', 'tablesim', path.join(ROOT, 'examples', 'scene3d', 'table.glb'));
+      const sim = await browser.newPage(); await sim.goto(`${BASE}/tablesim`, { waitUntil: 'domcontentloaded' });
+      const view = () => sim.evaluate(() => { const v = window.__v3dViews && [...window.__v3dViews.values()].find((x) => x.sim && x.meshes); return v ? true : false; });
+      let loaded = false; try { loaded = await until(view, 'the 3D model', 25000); } catch (e) { loaded = false; }
+      if (!loaded) { console.log('    (skipped: three.js or the model did not load, is the network reachable?)'); await sim.close(); return; }
+      const at = (t) => sim.evaluate((tt) => { const v = [...window.__v3dViews.values()].find((x) => x.sim); v.sim.t = tt; v.simTick(0); const n = v.find('Table')[0]; n.updateWorldMatrix(true, false);
+        return { info: v.simInfo(), y: Math.round(n.matrixWorld.elements[13] * 1000 - n.userData.mw0.elements[13] * 1000), bar: getComputedStyle(v.$('.v3d-sim')).display }; }, t);
+      const a = await at(0); assert.equal(a.bar, 'flex'); assert.equal(a.info.phase, 1); assert.equal(a.y, 0);
+      const b = await at(7.5); assert.equal(b.info.phase, 3); assert.equal(b.info.joints.lift, 40); assert.equal(b.info.joints.tilt, 0); assert.equal(b.y, 40);
+      await sim.evaluate(() => { const v = [...window.__v3dViews.values()].find((x) => x.sim); v.action('simComment'); });
+      await until(() => sim.evaluate(() => document.activeElement && document.activeElement.tagName === 'TEXTAREA'), 'the comment box');
+      await sim.keyboard.type('too high here'); await sim.keyboard.down('Control'); await sim.keyboard.press('Enter'); await sim.keyboard.up('Control');
+      await until(() => /simulation: moment 7.5 s of 11 s, phase 3/.test(cli('pending', 'tablesim')), 'the moment in pending');
+      await sim.close();
+    });
+
     await step('no JavaScript errors on the page', async () => { assert.ok(!pageErrors.length, pageErrors.join(' / ')); });
   } finally {
     if (browser) await browser.close();

@@ -1,3 +1,5 @@
+// Simulation: a ```simulation block (or a scene3d with "phases") adds joints (revolute, slide, spin) that move groups of bodies
+// along a timeline with play, pause, scrubbing, speed, a readout panel and comments pinned to a moment.
 // Viberich 3D scene: a ```scene3d block (JSON) becomes a three.js scene with animated steps, per-part explanations,
 // comments pinned to a part (they join the document's normal threads) and an editor that saves a new block version.
 // JSON coordinates are mm with Z up (CAD convention); glTF is metres with Y up: mm(x,y,z) -> (x, z, -y)/1000.
@@ -50,8 +52,8 @@ class Scene {
         <button data-a="annotate" title="Takes a snapshot of this pose and opens the 2D annotation (circle, arrow with bubble, text, pen)">✎ Annotate</button>
         <button data-a="ed" title="Edit the scene: views, steps, notes and explanations. Saves a new version of the block">Edit</button>
         <button data-a="full" title="Full screen">⛶</button></div>
-      <div class="v3d-bar2"></div>
-      <div class="v3d-body"><div class="v3d-view"><canvas></canvas><div class="v3d-labels"></div><div class="v3d-hover"></div><div class="v3d-anot"></div><div class="v3d-loading">loading the 3D model...</div></div>
+      <div class="v3d-bar2"></div><div class="v3d-sim"></div>
+      <div class="v3d-body"><div class="v3d-view"><canvas></canvas><div class="v3d-labels"></div><div class="v3d-hover"></div><div class="v3d-hud"></div><div class="v3d-anot"></div><div class="v3d-loading">loading the 3D model...</div></div>
         <aside class="v3d-side"><div class="v3d-ses"></div><div class="v3d-step"></div><div class="v3d-pin"></div><div class="v3d-part"></div><div class="v3d-edit"></div></aside></div>
       <div class="v3d-points"></div>`;
     this.$ = (s) => this.root.querySelector(s);
@@ -94,7 +96,8 @@ class Scene {
     const asm = this.model.children.length === 1 ? this.model.children[0].children : this.model.children;
     this.assemblies = asm.map((n) => { const c = new THREE.Box3().setFromObject(n).getCenter(new THREE.Vector3()); return { n, dir: c.clone().sub(this.center) }; });
     this.exp = 0; this.targetExp = 0; this.clock = new THREE.Clock();
-    this.goToStep(Number(sessionStorage.getItem('v3d-' + this.block)) || 0, true);
+    this.simInit();
+    this.goToStep(this.sim ? 0 : Number(sessionStorage.getItem('v3d-' + this.block)) || 0, true);
     this.resize(); this.loop();
   }
   resize() { const v = this.$('.v3d-view'); if (!this.r || !v.clientWidth) return; this.r.setSize(v.clientWidth, v.clientHeight, false); this.cam.aspect = v.clientWidth / v.clientHeight; this.cam.updateProjectionMatrix(); }
@@ -113,13 +116,15 @@ class Scene {
     ray.setFromCamera(new THREE.Vector2(((e.clientX - v.left) / v.width) * 2 - 1, -((e.clientY - v.top) / v.height) * 2 + 1), this.cam);
     return ray.intersectObjects(this.meshes.filter((m) => m.visible && m.material.opacity > 0.3), false)[0];
   }
-  get steps() { return this.cfg.steps && this.cfg.steps.length ? this.cfg.steps : [{ title: this.cfg.title || 'Overview', text: this.cfg.text || '' }]; }
-  goToStep(k, ja) {
+  get steps() { const F = this.cfg.phases; if (F && F.length) return F; return this.cfg.steps && this.cfg.steps.length ? this.cfg.steps : [{ title: this.cfg.title || 'Overview', text: this.cfg.text || '' }]; }
+  goToStep(k, ja, internal) {
     const P = this.steps; this.step = Math.max(0, Math.min(P.length - 1, k)); sessionStorage.setItem('v3d-' + this.block, this.step);
     const p = P[this.step]; this.dur = (p.dur ?? 1.6);
     const cam = p.camera || this.cfg.camera; let pos, target;
     if (cam) { pos = mmV(cam.pos); target = mmV(cam.target); } else { target = this.center.clone(); pos = this.center.clone().add(new THREE.Vector3(1.1, 0.75, 1.3).normalize().multiplyScalar(this.radius * 2.6)); }
-    if (!this.isolated) this.tw = { t0: performance.now(), d: ja ? 0 : this.dur * 1000, c0: this.cam.position.clone(), a0: this.ctl.target.clone(), c1: pos, a1: target };
+    if (this.sim && this.sim.follow) { pos.add(this.sim.followOff); target.add(this.sim.followOff); }
+    if (!this.isolated && !(this.sim && (this.sim.free || (internal && !p.camera)))) this.tw = { t0: performance.now(), d: ja ? 0 : this.dur * 1000, c0: this.cam.position.clone(), a0: this.ctl.target.clone(), c1: pos, a1: target };
+    if (this.sim && !internal && !ja) { this.sim.t = this.sim.start[this.step]; this.sim.playing = true; }
     const hl = new Set(); (p.highlight || []).forEach((k2) => this.meshesOf(k2).forEach((m) => hl.add(m))); this.hl = hl;
     this.stepIsolate = p.isolate ? new Set(p.isolate.flatMap((k2) => [...this.meshesOf(k2)])) : null;
     this.hidden = new Set(); [...(this.cfg.hide || []), ...(p.hide || [])].forEach((k2) => this.meshesOf(k2).forEach((m) => this.hidden.add(m)));
@@ -148,7 +153,7 @@ class Scene {
     const P = this.steps, p = P[this.step];
     this.$('.v3d-tit').textContent = this.cfg.title || '';
     this.$('.v3d-n').textContent = `${this.step + 1} / ${P.length}`;
-    this.$('[data-a=tour]').textContent = this.tour ? '❚❚ Pause' : '▶ Tour';
+    this.root.querySelectorAll('[data-a=tour]').forEach((b) => (b.textContent = this.sim ? (this.sim.playing ? '❚❚ Pause' : '▶ Simulate') : this.tour ? '❚❚ Pause' : '▶ Tour'));
     this.$('[data-a=ed]').classList.toggle('on', this.editing);
     this.$('[data-a=picks]').classList.toggle('on', this.pickMode); this.$('[data-a=measure]').classList.toggle('on', this.measureMode); this.$('[data-a=section]').classList.toggle('on', !!this.section); this.sectionBar();
     this.$('[data-a=annotate]').classList.toggle('on', !!this.ses);
@@ -223,13 +228,15 @@ class Scene {
     const P = this.steps, p = P[this.step];
     if (a === 'next') { this.stopTour(); this.goToStep(this.step + 1); }
     else if (a === 'prev') { this.stopTour(); this.goToStep(this.step - 1); }
+    else if (a === 'tour' && this.sim) { if (!this.sim.playing && this.sim.t >= this.sim.T - 1e-6) this.sim.t = 0; this.sim.playing = !this.sim.playing; this.panel(); }
+    else if (a === 'simComment') { this.sim.playing = false; const i = this.simInfo(); API.comment(this.block, `[SIM] ${i.t} s · phase ${i.phase}: ${p.title || ''}`, [{ block: this.block, text: '', where: 'simulation, moment ' + i.t + ' s', scene: { step: this.step + 1, stepTitle: p.title || '', camera: this.camMm(), sim: i } }]); this.panel(); }
     else if (a === 'tour') { this.tour = !this.tour; if (this.tour) { if (this.step >= P.length - 1) this.goToStep(0); this.nextTour = performance.now() + ((p.hold ?? 5) + this.dur) * 1000; } this.panel(); }
     else if (a === 'full') { document.fullscreenElement ? document.exitFullscreen() : this.root.requestFullscreen(); }
     else if (a === 'ed') { this.editing = !this.editing; if (this.editing && !(this.cfg.steps && this.cfg.steps.length)) this.cfg.steps = [{ title: this.cfg.title || 'Overview', text: '' }]; this.panel(); }
     else if (a === 'ask') {
       const s = this.sel; const info = (this.cfg.parts || {})[s.mark] || {};
-      const excerpt = `[3D] ${info.label || s.name} · step ${this.step + 1}: ${p.title || ''}`;
-      API.comment(this.block, excerpt, [{ block: this.block, text: '', where: '3D scene, part ' + s.cadName, scene: { part: s.name, cadName: s.cadName, path: s.path, mark: s.mark, assembly: s.asm, point: s.point, step: this.step + 1, stepTitle: p.title || '', camera: this.camMm() } }]);
+      const si = this.simInfo(); const excerpt = `[${si ? 'SIM ' + si.t + ' s' : '3D'}] ${info.label || s.name} · ${si ? 'phase' : 'step'} ${this.step + 1}: ${p.title || ''}`;
+      API.comment(this.block, excerpt, [{ block: this.block, text: '', where: '3D scene, part ' + s.cadName, scene: { part: s.name, cadName: s.cadName, path: s.path, mark: s.mark, assembly: s.asm, point: s.point, step: this.step + 1, stepTitle: p.title || '', camera: this.camMm(), sim: si || undefined } }]);
     }
     else if (a === 'section') { this.section = this.section ? null : { axis: 'X', v: Math.round((this.boxMm.X[0] + this.boxMm.X[1]) / 2), inv: false }; this.applySection(); this.panel(); }
     else if (a === 'measure') { this.measureMode = !this.measureMode; if (this.measureMode) this.pickMode = false; this.measureP = null; this.panel(); }
@@ -438,7 +445,7 @@ class Scene {
     this.ses = null; this.closeAnnotator();
   }
   async save() {
-    const text = '```scene3d\n' + JSON.stringify(this.cfg, null, 1) + '\n```';
+    const text = '```' + (this.fence || 'scene3d') + '\n' + JSON.stringify(this.cfg, null, 1) + '\n```';
     await API.save(this.block, text, '3D editor');
     this.dirty = false; this.md = text; this.editBar(); API.reload();
   }
@@ -478,13 +485,87 @@ class Scene {
     (this.osc || []).forEach(({ n, dir, amp, hz }) => off.set(n, (off.get(n) || new THREE.Vector3()).add(dir.clone().multiplyScalar(amp * Math.sin(t * hz * Math.PI * 2)))));
     this.model.traverse((o) => { if (!o.userData.p0 || o === this.model) return; const d = off.get(o); if (!d) { if (!o.position.equals(o.userData.p0)) o.position.copy(o.userData.p0); return; }
       const par = o.parent; par.updateMatrixWorld(); const inv = new THREE.Matrix3().setFromMatrix4(par.matrixWorld).invert(); o.position.copy(o.userData.p0).add(d.clone().applyMatrix3(inv)); });
+    this.simTick(dt);
     this.ctl.update(); this.r.render(this.scene, this.cam);
     const v = this.$('.v3d-view'); const W = v.clientWidth, H = v.clientHeight;
     (this.pins || []).forEach((r, i) => { const el = this.$(`.v3d-r[data-i="${i}"]`); if (!el) return; const q = r.p.clone().project(this.cam); el.style.display = q.z < 1 ? '' : 'none'; el.style.transform = `translate(${(q.x * 0.5 + 0.5) * W}px,${(-q.y * 0.5 + 0.5) * H}px)`; });
   }
-  update(cfg, mdBlock) { const mod = cfg.model !== this.cfg.model; this.cfg = cfg; this.md = mdBlock; this.dirty = false; if (mod) return false; this.goToStep(this.step, true); return true; }
+  update(cfg, mdBlock) { const mod = cfg.model !== this.cfg.model; this.cfg = cfg; this.md = mdBlock; this.dirty = false; if (mod) return false; const t = this.sim ? this.sim.t : 0; this.simInit(); if (this.sim) this.sim.t = Math.min(t, this.sim.T); this.goToStep(this.step, true); return true; }
+  // ---- simulation: joints move groups of bodies along timed phases (a timeline) ----
+  simInit() {
+    const F = this.cfg.phases; const bar = this.$('.v3d-sim'), hud = this.$('.v3d-hud');
+    if (this.simGround) { this.scene.remove(this.simGround); this.simGround = null; }
+    if (!F || !F.length) { if (this.sim) this.simApply({}); this.sim = null; bar.style.display = 'none'; hud.style.display = 'none'; return; }
+    const J = this.cfg.joints || {}, G = this.cfg.bodies || {}; const top = this.model.children.length === 1 ? this.model.children[0].children : this.model.children;
+    this.model.traverse((o) => { if (!o.userData.mw0) { o.userData.mw0 = o.matrixWorld.clone(); o.userData.q0 = o.quaternion.clone(); o.userData.s0 = o.scale.clone(); } o.userData.simJ = null; });
+    const nodesOf = (c) => { const out = []; [].concat(c || []).flatMap((k) => (G[k] ? [].concat(G[k]) : [k])).forEach((k) => (k === '*' ? [...top] : this.find(k)).forEach((n) => out.includes(n) || out.push(n))); return out; };
+    const joints = Object.entries(J).map(([name, j]) => ({ name, type: j.type || 'revolute', axis: mmD(j.axis || [0, 0, 1]).normalize(), origin: mmV(j.origin || [0, 0, 0]), nodes: nodesOf(j.bodies), ang: 0 }));
+    joints.forEach((j, i) => j.nodes.forEach((n) => (n.userData.simJ = n.userData.simJ || []).push(i)));
+    const start = [], val = []; let t = 0, prev = { ...(this.cfg.start || {}) };
+    F.forEach((f) => { start.push(t); t += (f.dur ?? 2) + (f.hold ?? 0.5); prev = { ...prev, ...(f.joints || {}) }; val.push(prev); });
+    const old = this.sim || {};
+    this.sim = { joints, start, val, T: t, t: 0, playing: false, speed: old.speed || 1, loop: !!old.loop, free: !!old.free, follow: null, followOff: new THREE.Vector3() };
+    const env = this.cfg.environment || {};
+    if (env.follow) { const n = this.find(env.follow)[0]; if (n) { this.sim.follow = n; this.sim.followP0 = new THREE.Box3().setFromObject(n).getCenter(new THREE.Vector3()); this.sim.followL = n.worldToLocal(this.sim.followP0.clone()); } }
+    if (env.ground != null) { const size = (env.size || Math.max(4000, this.radius * 12000)) / 1000, div = Math.max(2, Math.round((env.size || size * 1000) / (env.grid || 500)));
+      const g = new THREE.Group(); const gr = new THREE.GridHelper(size, div, 0x8894a3, 0xc3cbd4); gr.position.y = env.ground / 1000; g.add(gr);
+      const pl = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ color: env.color || '#dfe5ea', transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false })); pl.rotation.x = -Math.PI / 2; pl.position.y = env.ground / 1000 - 0.0005; g.add(pl);
+      g.position.x = this.center.x; g.position.z = this.center.z; this.scene.add(g); this.simGround = g; }
+    bar.style.display = 'flex'; hud.style.display = 'block';
+    bar.innerHTML = `<button data-a="tour">▶ Simulate</button><input type="range" min="0" max="1000" value="0" data-s="t" title="Drag to any moment"><span class="v3d-st"></span>
+      <select data-s="speed" title="Speed">${[0.25, 0.5, 1, 2, 4].map((v) => `<option value="${v}"${v === this.sim.speed ? ' selected' : ''}>${v}x</option>`).join('')}</select>
+      <label><input type="checkbox" data-s="loop"${this.sim.loop ? ' checked' : ''}>Loop</label><label title="The camera stops following the views of the phases"><input type="checkbox" data-s="free"${this.sim.free ? ' checked' : ''}>Free camera</label>
+      <button data-a="simComment" title="Pauses and opens a comment pinned to this moment of the simulation">💬 Comment on this moment</button>`;
+    const q = (k) => bar.querySelector(`[data-s=${k}]`);
+    q('t').addEventListener('input', (e) => { this.sim.playing = false; this.sim.t = (e.target.value / 1000) * this.sim.T; this.panel(); });
+    q('speed').addEventListener('change', (e) => { this.sim.speed = +e.target.value; }); q('loop').addEventListener('change', (e) => { this.sim.loop = e.target.checked; }); q('free').addEventListener('change', (e) => { this.sim.free = e.target.checked; if (this.sim.free) this.tw = null; });
+  }
+  // joint values and readout at time t (s)
+  simValues(t) {
+    const S = this.sim, F = this.cfg.phases; let k = 0; while (k < F.length - 1 && t >= S.start[k + 1]) k++;
+    const f = F[k], u = Math.max(0, Math.min(1, (t - S.start[k]) / Math.max(f.dur ?? 2, 1e-6))), e = f.ease === 'linear' ? u : ease(u);
+    const a = k ? S.val[k - 1] : (this.cfg.start || {}), b = S.val[k], v = {};
+    S.joints.forEach((j) => { const x0 = +(a[j.name] ?? 0), x1 = +(b[j.name] ?? 0); v[j.name] = x0 + (x1 - x0) * e; });
+    const pa = k ? (F[k - 1].readout || {}) : {}, pb = f.readout || {}, readout = {};
+    Object.keys(pb).forEach((r) => { readout[r] = typeof pb[r] === 'number' && typeof pa[r] === 'number' ? pa[r] + (pb[r] - pa[r]) * e : pb[r]; });
+    return { k, v, readout };
+  }
+  simApply(v, dt = 0) {
+    const S = this.sim; if (!S) return; const M = new THREE.Matrix4(), R = new THREE.Matrix4(), T1 = new THREE.Matrix4(), T2 = new THREE.Matrix4(), Q = new THREE.Quaternion();
+    const mats = S.joints.map((j) => { const x = v[j.name] ?? 0;
+      if (j.type === 'slide') return new THREE.Matrix4().makeTranslation(j.axis.x * x / 1000, j.axis.y * x / 1000, j.axis.z * x / 1000);
+      let ang = x; if (j.type === 'spin') { j.ang = (j.ang + x * 6 * dt) % 360; ang = j.ang; }
+      Q.setFromAxisAngle(j.axis, (ang * Math.PI) / 180); R.makeRotationFromQuaternion(Q); T1.makeTranslation(j.origin.x, j.origin.y, j.origin.z); T2.makeTranslation(-j.origin.x, -j.origin.y, -j.origin.z);
+      return new THREE.Matrix4().multiplyMatrices(T1, R).multiply(T2); });
+    const inv = new THREE.Matrix4(), W = new THREE.Matrix4();
+    this.model.traverse((o) => { if (o === this.model) { o.updateMatrixWorld(false); return; } const par = o.parent; const L = o.userData.simJ;
+      if (L && L.length) { W.copy(par.matrixWorld).multiply(M.copy(par.userData.mw0 || par.matrixWorld).invert()); L.forEach((i) => W.multiply(mats[i])); W.multiply(o.userData.mw0);
+        inv.copy(par.matrixWorld).invert().multiply(W).decompose(o.position, o.quaternion, o.scale); }
+      else if (o.userData.q0 && !o.quaternion.equals(o.userData.q0)) { o.quaternion.copy(o.userData.q0); o.scale.copy(o.userData.s0); }
+      o.updateMatrix(); o.matrixWorld.multiplyMatrices(par.matrixWorld, o.matrix); });
+  }
+  simTick(dt) {
+    const S = this.sim; if (!S) return;
+    if (S.playing) { S.t += dt * S.speed; if (S.t >= S.T) { if (S.loop) S.t = 0; else { S.t = S.T; S.playing = false; this.panel(); } } }
+    const { k, v, readout } = this.simValues(S.t); S.now = { k, v, readout };
+    if (k !== this.step) this.goToStep(k, !S.playing, true);
+    this.simApply(v, S.playing ? dt * S.speed : 0);
+    if (S.follow) { const p = S.follow.localToWorld(S.followL.clone()); const off = p.clone().sub(S.followP0), d = off.clone().sub(S.followOff); S.followOff.copy(off);
+      if (d.lengthSq() > 0 && !S.free) { this.cam.position.add(d); this.ctl.target.add(d); if (this.tw) { this.tw.c0.add(d); this.tw.a0.add(d); this.tw.c1.add(d); this.tw.a1.add(d); } } }
+    const fmt = (x) => (typeof x === 'number' ? x.toLocaleString('en-US', { maximumFractionDigits: Math.abs(x) < 10 ? 2 : Math.abs(x) < 100 ? 1 : 0 }) : esc(x));
+    const r = this.$('.v3d-sim [data-s=t]'); if (r && document.activeElement !== r) r.value = Math.round((S.t / S.T) * 1000);
+    const st = this.$('.v3d-st'); if (st) st.textContent = `${S.t.toFixed(1)} / ${S.T.toFixed(1)} s`;
+    const f = this.cfg.phases[k]; const hud = this.$('.v3d-hud'); const rows = Object.entries(readout).map(([a, b]) => `<div>${esc(a)}<b>${fmt(b)}</b></div>`).join('');
+    const h = `<div class="f">${k + 1}. ${esc(f.title || '')}</div>${rows}`; if (hud.dataset.h !== h) { hud.dataset.h = h; hud.innerHTML = h; }
+  }
+  simInfo() {
+    const S = this.sim; if (!S) return null; const a = S.now || this.simValues(S.t); const r = (x) => Math.round(x * 100) / 100;
+    const joints = {}; Object.entries(a.v).forEach(([k, x]) => (joints[k] = r(x))); const readout = {}; Object.entries(a.readout).forEach(([k, x]) => (readout[k] = typeof x === 'number' ? r(x) : x));
+    return { t: r(S.t), total: r(S.T), phase: a.k + 1, phaseTitle: (this.cfg.phases[a.k] || {}).title || '', joints, readout: Object.keys(readout).length ? readout : undefined };
+  }
+
   whereOf(n) {
-    const p = this.steps[this.step]; const base = { step: this.step + 1, stepTitle: p.title || '', camera: this.meshes ? this.camMm() : null };
+    const p = this.steps[this.step]; const base = { step: this.step + 1, stepTitle: p.title || '', camera: this.meshes ? this.camMm() : null, sim: this.simInfo() || undefined };
     if (n.closest('[data-f=title]')) return { where: `3D scene, title of step ${this.step + 1}`, scene: base };
     if (n.closest('.v3d-step')) return { where: `3D scene, text of step ${this.step + 1} "${p.title || ''}"`, scene: base };
     if (n.closest('.v3d-part') && this.sel) return { where: `3D scene, explanation of part ${this.sel.cadName}`, scene: { ...base, part: this.sel.name, cadName: this.sel.cadName, assembly: this.sel.asm, path: this.sel.path, point: this.sel.point } };
@@ -502,6 +583,7 @@ window.scenes3d = function () {
     let v = VIEWS.get(block);
     if (v && v.md !== mdBlock && !v.dirty && !v.update(cfg, mdBlock)) v = null;
     if (!v) { v = new Scene(block, cfg, mdBlock); VIEWS.set(block, v); }
+    v.fence = ph.dataset.sim ? 'simulation' : 'scene3d';
     ph.replaceWith(v.root); v.points();
   });
 };

@@ -43,6 +43,10 @@ Every tick reaches the question's thread as a message from the user: it shows in
   move:{key:[dx,dy,dz]},vibrate:{key:{axis,amp,hz}},explode:0..1,dur,hold}]}. A key matches a node name or its prefix
   (before "_", ":" or a space). The user tours the steps, clicks a part to read its text and comment on it (the thread
   keeps part, point, step and camera, shown by pending) and edits the scene in the page (a new block version).
+Simulation: a \`\`\`simulation block is the same scene plus "bodies":{group:[keys]}, "joints":{name:{type:revolute|slide|spin,
+  bodies,axis,origin}}, "start":{joint:value}, "phases":[{title,text,dur,hold,joints:{name:value},readout:{label:value},
+  camera,ease}] and "environment":{ground,follow,size,grid}. Degrees, mm and rpm. A joint declared earlier carries the later ones.
+  The user plays, pauses and scrubs the timeline and comments on a moment (pending prints time, phase and joint values).
 
 Documents are stored in VIBERICH_DIR (now: ${ROOT}).`;
 
@@ -98,6 +102,7 @@ function split(md) {
 // pending lines for a comment made in a 3D scene: parts by exact name, poses, annotations, section cut and measures
 function scene3dText(z) {
   let o = '';
+  if (z.sim) o += `    simulation: moment ${z.sim.t} s of ${z.sim.total} s, phase ${z.sim.phase}, joints ${JSON.stringify(z.sim.joints)}${z.sim.readout ? ', readout ' + JSON.stringify(z.sim.readout) : ''}\n`;
   const parts = z.parts && z.parts.length ? z.parts : z.part ? [{ name: z.part, cadName: z.cadName, assembly: z.assembly, path: z.path, point: z.point }] : [];
   o += `  3D${z.kind === 'annotation' ? ' annotation' : ''}: step ${z.step || '?'} "${z.stepTitle || ''}", camera ${JSON.stringify(z.camera)}${z.isolated ? ', isolated' : ''}${z.section ? `, section ${z.section.axis} = ${z.section.v} mm${z.section.inv ? ' (other side)' : ''}` : ''}\n`;
   parts.forEach((q) => { o += `    part: ${q.cadName || q.name}${q.assembly ? ' (' + q.assembly + ')' : ''}${q.path ? ' path ' + q.path : ''}${q.point ? ' point ' + JSON.stringify(q.point) + ' mm' : ''}\n`; });
@@ -109,7 +114,7 @@ function scene3dText(z) {
 function render(md) {
   const L = md.split('\n'); const first = L[0]; let m;
   if (first.startsWith('```chart')) return { type: 'chart', html: `<div class="fig chart"><canvas data-chart='${esc(L.slice(1, -1).join('\n')).replace(/'/g, '&#39;')}'></canvas></div>` };
-  if (first.startsWith('```scene3d')) return { type: 'scene3d', html: `<div class="scene3d" contenteditable="false" data-scene="${esc(L.slice(1, -1).join('\n')).replace(/"/g, '&quot;')}"></div>` };
+  if (first.startsWith('```scene3d') || first.startsWith('```simulation')) return { type: 'scene3d', html: `<div class="scene3d" contenteditable="false"${first.startsWith('```sim') ? ' data-sim="1"' : ''} data-scene="${esc(L.slice(1, -1).join('\n')).replace(/"/g, '&quot;')}"></div>` };
   if (first.startsWith('```mermaid')) return { type: 'mermaid', html: `<div class="fig"><pre class="mermaid">${esc(L.slice(1, -1).join('\n'))}</pre></div>` };
   if (first.startsWith('```')) return { type: 'code', html: `<pre class="fig" style="white-space:pre-wrap">${esc(L.slice(1, -1).join('\n'))}</pre>` };
   if (first.startsWith('<')) return { type: 'fig', html: md };
